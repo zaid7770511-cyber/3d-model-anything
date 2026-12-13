@@ -24,6 +24,52 @@ jobs:
               re.DOTALL,
           )
 
+          def split_top_level(s: str) -> list[str]:
+              parts = []
+              buf = []
+              depth_paren = 0
+              depth_bracket = 0
+              depth_brace = 0
+              for ch in s:
+                  if ch == "(":
+                      depth_paren += 1
+                  elif ch == ")":
+                      depth_paren -= 1
+                  elif ch == "[":
+                      depth_bracket += 1
+                  elif ch == "]":
+                      depth_bracket -= 1
+                  elif ch == "{":
+                      depth_brace += 1
+                  elif ch == "}":
+                      depth_brace -= 1
+                  if ch == "," and depth_paren == 0 and depth_bracket == 0 and depth_brace == 0:
+                      parts.append("".join(buf).strip())
+                      buf = []
+                  else:
+                      buf.append(ch)
+              if "".join(buf).strip():
+                  parts.append("".join(buf).strip())
+              return parts
+
+          def infer_swift_type(expr: str) -> str:
+              e = expr.strip()
+              if re.search(r"\b(SIMD3|simd_float3)\b", e):
+                  return "SIMD3<Float>"
+              if re.search(r"\bSIMD2\b", e):
+                  return "SIMD2<Float>"
+              if re.search(r"\bSIMD4\b", e):
+                  return "SIMD4<Float>"
+              if re.search(r"\bCGFloat\b", e):
+                  return "CGFloat"
+              if re.search(r"\bDouble\b", e):
+                  return "Double"
+              if re.search(r"\bFloat\b", e) or re.fullmatch(r"-?\d+\.\d+f", e):
+                  return "Float"
+              if re.fullmatch(r"-?\d+", e):
+                  return "Int"
+              return "Any"
+
           idx = 0
 
           def repl(m):
@@ -33,8 +79,17 @@ jobs:
               vars_str = m.group("vars")
               body = m.group("body")
               suffix = m.group("suffix").strip()
-              var_count = len([v.strip() for v in vars_str.split(",") if v.strip()])
-              tuple_type = "(" + ", ".join(["Any"] * var_count) + ")"
+
+              # Ищем первый кортеж (...) внутри тела массива
+              tuple_match = re.search(r"\(([^()\n]+)\)", body)
+              if tuple_match:
+                  elems = split_top_level(tuple_match.group(1))
+                  elem_types = [infer_swift_type(el) for el in elems]
+                  tuple_type = "(" + ", ".join(elem_types) + ")"
+              else:
+                  var_count = len([v.strip() for v in vars_str.split(",") if v.strip()])
+                  tuple_type = "(" + ", ".join(["Any"] * var_count) + ")"
+
               arr_name = f"_coverageItems_{idx}"
               suffix_part = f" {suffix}" if suffix else ""
               return (
