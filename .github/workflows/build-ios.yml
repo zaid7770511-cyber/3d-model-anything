@@ -19,8 +19,16 @@ jobs:
           p = Path("HouseCapture/CoverageEngine.swift")
           src = p.read_text(encoding="utf-8")
 
+          # 1. Fix any `for (...) in [...] as [...] {` where `let` was injected with `{`
+          src = re.sub(
+              r"let\s+(_coverageItems:\s*\[[^\]]+\]\s*=\s*\[[^\]]*\]\s+as\s+\[[^\]]+\])\s*\{",
+              r"\1",
+              src,
+          )
+
+          # 2. Extract `for (a, b, ...) in [ ... ] {` into a typed array variable
           pattern = re.compile(
-              r"(?P<indent>[ \t]*)for\s+\((?P<vars>[^)]+)\)\s+in\s+\[(?P<body>.*?)\n(?P=indent)\]\s*\{",
+              r"(?P<indent>[ \t]*)for\s+\((?P<vars>[^)]+)\)\s+in\s+\[(?P<body>.*?)\n[ \t]*\]\s*\{",
               re.DOTALL,
           )
 
@@ -29,9 +37,9 @@ jobs:
               vars_str = m.group("vars")
               body = m.group("body")
               var_count = len([v.strip() for v in vars_str.split(",") if v.strip()])
-              cgfloat_type = "(" + ", ".join(["CGFloat"] * var_count) + ")"
+              tuple_type = "(" + ", ".join(["CGFloat"] * var_count) + ")"
               return (
-                  f"{indent}let _coverageItems: [{cgfloat_type}] = [{body}\n{indent}]\n"
+                  f"{indent}let _coverageItems: [{tuple_type}] = [{body}\n{indent}]\n"
                   f"{indent}for ({vars_str}) in _coverageItems {{"
               )
 
