@@ -19,64 +19,101 @@ jobs:
           p = Path("HouseCapture/CoverageEngine.swift")
           src = p.read_text(encoding="utf-8")
 
+          # Поддерживаем как исходный `for (...) in [ ... ]`, так и уже вынесенный `let _coverageItems_N = [ ... ]`
           pattern = re.compile(
-              r"(?P<indent>[ \t]*)for\s+\((?P<vars>[^)]+)\)\s+in\s+\[\s*\n(?P<body>.*?)\n[ \t]*\](?P<suffix>.*?)\{",
+              r"(?P<indent>[ \t]*)(?:let\s+(?P<arr>[A-Za-z0-9_]+)\s*=\s*\[(?P<body>.*?)\n[ \t]*\](?P<suffix>[^\n{]*)\n(?P=indent)for\s+\((?P<vars>[^)]+)\)\s+in\s+(?P=arr)\s*\{|for\s+\((?P<fvars>[^)]+)\)\s+in\s+\[(?P<fbody>.*?)\n[ \t]*\](?P<fsuffix>[^\n{]*)\{)",
               re.DOTALL,
           )
 
-          idx = 0
+          def split_top_level_commas(text: str) -> list[str]:
+              items = []
+              buf = []
+              depth_paren = 0
+              depth_bracket = 0
+              depth_brace = 0
+              in_str = False
+              escape = False
+
+              for ch in text:
+                  if in_str:
+                      buf.append(ch)
+                      if escape:
+                          escape = False
+                      elif ch == "\\":
+                          escape = True
+                      elif ch == '"':
+                          in_str = False
+                      continue
+
+                  if ch == '"':
+                      in_str = True
+                      buf.append(ch)
+                  elif ch == "(":
+                      depth_paren += 1
+                      buf.append(ch)
+                  elif ch == ")":
+                      depth_paren = max(0, depth_paren - 1)
+                      buf.append(ch)
+                  elif ch == "[":
+                      depth_bracket += 1
+                      buf.append(ch)
+                  elif ch == "]":
+                      depth_bracket = max(0, depth_bracket - 1)
+                      buf.append(ch)
+                  elif ch == "{":
+                      depth_brace += 1
+                      buf.append(ch)
+                  elif ch == "}":
+                      depth_brace = max(0, depth_brace - 1)
+                      buf.append(ch)
+                  elif ch == "," and depth_paren == 0 and depth_bracket == 0 and depth_brace == 0:
+                      part = "".join(buf).strip()
+                      if part:
+                          items.append(part)
+                      buf = []
+                  else:
+                      buf.append(ch)
+
+              tail = "".join(buf).strip()
+              if tail:
+                  items.append(tail)
+              return items
+
+          block_idx = 0
 
           def repl(m):
-              global idx
-              idx += 1
+              global block_idx
+              block_idx += 1
               indent = m.group("indent")
-              vars_str = m.group("vars")
-              body = m.group("body")
-              suffix = m.group("suffix").strip()
+              body = m.group("body") if m.group("body") is not None else m.group("fbody")
+              vars_str = m.group("vars") if m.group("vars") is not None else m.group("fvars")
+              suffix = (m.group("suffix") if m.group("suffix") is not None else m.group("fsuffix")).strip()
 
-              arr_name = f"_coverageItems_{idx}"
+              raw_items = split_top_level_commas(body)
+              if len(raw_items) <= 1:
+                  arr_name = f"_coverageItems_{block_idx}"
+                  suffix_part = f" {suffix}" if suffix else ""
+                  return (
+                      f"{indent}let {arr_name} = [{body}\n{indent}]{suffix_part}\n"
+                      f"{indent}for ({vars_str}) in {arr_name} {{"
+                  )
+
+              lines = []
+              names = []
+              for i, item in enumerate(raw_items, start=1):
+                  name = f"_cov_{block_idx}_{i}"
+                  names.append(name)
+                  lines.append(f"{indent}let {name} = {item}")
+
+              arr_name = f"_coverageItems_{block_idx}"
               suffix_part = f" {suffix}" if suffix else ""
-              return (
-                  f"{indent}let {arr_name} = [\n{body}\n{indent}]{suffix_part}\n"
-                  f"{indent}for ({vars_str}) in {arr_name} {{"
-              )
+              lines.append(f"{indent}let {arr_name} = [{', '.join(names)}]{suffix_part}")
+              lines.append(f"{indent}for ({vars_str}) in {arr_name} {{")
+              return "\n".join(lines)
 
           new_src, count = pattern.subn(repl, src)
-          print(f"Patched {count} tuple-loop block(s) in CoverageEngine.swift")
+          print(f"Patched {count} block(s) in CoverageEngine.swift")
           if count == 0:
               raise SystemExit("Pattern not found in CoverageEngine.swift")
           p.write_text(new_src, encoding="utf-8")
           EOF
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        working-directory: apps/house-capture
-        run: xcodegen generate
-
-      - name: Build unsigned Release app
-        working-directory: apps/house-capture
-        run: |
-          xcodebuild \
-            -project HouseCapture.xcodeproj \
-            -scheme HouseCapture \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
-
-      - name: Package IPA
-        working-directory: apps/house-capture
-        run: |
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/HouseCapture.app Payload/
-          zip -r HouseCapture.ipa Payload
-
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: HouseCapture-IPA
-          path: apps/house-capture/HouseCapture.ipa
