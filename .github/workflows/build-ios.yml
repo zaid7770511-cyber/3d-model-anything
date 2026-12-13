@@ -19,7 +19,6 @@ jobs:
           p = Path("HouseCapture/CoverageEngine.swift")
           src = p.read_text(encoding="utf-8")
 
-          # Поддерживаем как исходный `for (...) in [ ... ]`, так и уже вынесенный `let _coverageItems_N = [ ... ]`
           pattern = re.compile(
               r"(?P<indent>[ \t]*)(?:let\s+(?P<arr>[A-Za-z0-9_]+)\s*=\s*\[(?P<body>.*?)\n[ \t]*\](?P<suffix>[^\n{]*)\n(?P=indent)for\s+\((?P<vars>[^)]+)\)\s+in\s+(?P=arr)\s*\{|for\s+\((?P<fvars>[^)]+)\)\s+in\s+\[(?P<fbody>.*?)\n[ \t]*\](?P<fsuffix>[^\n{]*)\{)",
               re.DOTALL,
@@ -117,3 +116,36 @@ jobs:
               raise SystemExit("Pattern not found in CoverageEngine.swift")
           p.write_text(new_src, encoding="utf-8")
           EOF
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: apps/house-capture
+        run: xcodegen generate
+
+      - name: Build unsigned Release app
+        working-directory: apps/house-capture
+        run: |
+          xcodebuild \
+            -project HouseCapture.xcodeproj \
+            -scheme HouseCapture \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package IPA
+        working-directory: apps/house-capture
+        run: |
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/HouseCapture.app Payload/
+          zip -r HouseCapture.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HouseCapture-IPA
+          path: apps/house-capture/HouseCapture.ipa
