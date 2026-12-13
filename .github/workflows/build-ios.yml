@@ -9,6 +9,39 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fix CoverageEngine tuple array type-check timeout
+        working-directory: apps/house-capture
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import re
+
+          p = Path("HouseCapture/CoverageEngine.swift")
+          src = p.read_text(encoding="utf-8")
+
+          pattern = re.compile(
+              r"(?P<indent>[ \t]*)for\s+\((?P<vars>[^)]+)\)\s+in\s+\[(?P<body>.*?)\n(?P=indent)\]\s*\{",
+              re.DOTALL,
+          )
+
+          def repl(m):
+              indent = m.group("indent")
+              vars_str = m.group("vars")
+              body = m.group("body")
+              var_count = len([v.strip() for v in vars_str.split(",") if v.strip()])
+              cgfloat_type = "(" + ", ".join(["CGFloat"] * var_count) + ")"
+              return (
+                  f"{indent}let _coverageItems: [{cgfloat_type}] = [{body}\n{indent}]\n"
+                  f"{indent}for ({vars_str}) in _coverageItems {{"
+              )
+
+          new_src, count = pattern.subn(repl, src)
+          print(f"Patched {count} tuple-loop block(s) in CoverageEngine.swift")
+          if count == 0:
+              raise SystemExit("Pattern not found in CoverageEngine.swift")
+          p.write_text(new_src, encoding="utf-8")
+          EOF
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
