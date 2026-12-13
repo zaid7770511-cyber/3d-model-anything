@@ -34,7 +34,7 @@ jobs:
               body = m.group("body")
               suffix = m.group("suffix").strip()
               var_count = len([v.strip() for v in vars_str.split(",") if v.strip()])
-              tuple_type = "(" + ", ".join(["CGFloat"] * var_count) + ")"
+              tuple_type = "(" + ", ".join(["Any"] * var_count) + ")"
               arr_name = f"_coverageItems_{idx}"
               suffix_part = f" {suffix}" if suffix else ""
               return (
